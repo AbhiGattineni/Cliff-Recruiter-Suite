@@ -232,17 +232,19 @@ service cloud.firestore {
         && request.resource.data.next == resource.data.next + 1;
     }
 
-    // Names + emails of staff, for the Work Board assignee list.
+    // Names + emails + active status of staff, for dropdowns and filtering out deactivated accounts.
     match /staffDirectory/{uid} {
       allow get, list: if isStaff();
       allow create, update: if isStaff()
         && (uid == request.auth.uid
               ? request.resource.data.email == request.auth.token.email.lower()
+                && request.resource.data.get("active", true) == true
               : myRole() in ["admin", "manager"])
-        && request.resource.data.keys().hasOnly(["email", "name", "updatedAt"])
+        && request.resource.data.keys().hasOnly(["email", "name", "active", "updatedAt"])
         && request.resource.data.email is string
         && request.resource.data.name is string
-        && request.resource.data.name.size() <= 120;
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.get("active", true) is bool;
       allow delete: if myRole() in ["admin", "manager"];
     }
 

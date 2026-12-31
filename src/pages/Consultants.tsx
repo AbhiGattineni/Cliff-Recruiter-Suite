@@ -637,7 +637,7 @@ function AssignmentModal({
   onSaved,
 }: {
   existing: Assignment | null;
-  people: { uid: string; email: string; displayName: string }[];
+  people: { uid: string; email: string; displayName: string; active: boolean }[];
   rates: Map<string, { billRate: number; payRate: number; otMultiplier: number; currency: string }>;
   onClose: () => void;
   onSaved: () => void;
@@ -696,9 +696,11 @@ function AssignmentModal({
           <label>Consultant <span style={{ color: "var(--danger)" }}>*</span></label>
           <select value={f.consultantUid} onChange={(e) => set("consultantUid", e.target.value)} disabled={!!existing}>
             <option value="">Pick a consultant…</option>
-            {people.map((p) => (
-              <option key={p.uid} value={p.uid}>{p.displayName || p.email}</option>
-            ))}
+            {people
+              .filter((p) => p.active || (existing && p.uid === f.consultantUid))
+              .map((p) => (
+                <option key={p.uid} value={p.uid}>{p.displayName || p.email}</option>
+              ))}
           </select>
         </div>
         <div className="field">

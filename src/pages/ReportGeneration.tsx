@@ -35,6 +35,9 @@ import {
   deleteReportConfig,
   SavedReportConfig,
 } from "../lib/reportConfigs";
+import { useInactiveUserMatcher } from "../lib/staffDirectory";
+
+const PERSON_COLUMNS = new Set(["Recruitment Manager", "Recruiter (Submitted By)"]);
 
 const TIME_SLOTS = [
   "Time Taken – 1st Submission",
@@ -107,19 +110,22 @@ export default function ReportGeneration() {
   const [createdTo, setCreatedTo] = useState("");
   const [visibleCols, setVisibleCols] = useState<string[]>([...COLUMNS]);
 
+  const isInactive = useInactiveUserMatcher();
+
   const distinct = useMemo(() => {
     const m: Record<string, string[]> = {};
     if (!result) return m;
     for (const col of SELECT_FILTERS) {
+      const filterInactive = PERSON_COLUMNS.has(col);
       const set = new Set<string>();
       for (const r of result.rows) {
         const v = (r.cells[col] ?? "").trim();
-        if (v && v !== "NA" && v !== "–") set.add(v);
+        if (v && v !== "NA" && v !== "–" && (!filterInactive || !isInactive(v))) set.add(v);
       }
       m[col] = Array.from(set).sort((a, b) => a.localeCompare(b));
     }
     return m;
-  }, [result]);
+  }, [result, isInactive]);
 
   const filteredRows = useMemo(() => {
     if (!result) return [];
@@ -621,7 +627,11 @@ export default function ReportGeneration() {
                               <span>{c}</span>
                               <ColumnFilter
                                 column={c}
-                                options={optionsForColumn(filteredRows, c, colFilters, cellOf)}
+                                options={
+                                  PERSON_COLUMNS.has(c)
+                                    ? optionsForColumn(filteredRows, c, colFilters, cellOf).filter((v) => !isInactive(v))
+                                    : optionsForColumn(filteredRows, c, colFilters, cellOf)
+                                }
                                 selected={colFilters[c] ?? []}
                                 onChange={(v) => setCol(c, v)}
                               />

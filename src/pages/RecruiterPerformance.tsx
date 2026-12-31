@@ -57,6 +57,7 @@ import {
 } from "../lib/timesheetStats";
 import IndexGuide from "../components/IndexGuide";
 import { useAuth } from "../context/AuthContext";
+import { useInactiveUserMatcher } from "../lib/staffDirectory";
 
 const fmtDt = (d: DateTime | null) => (d ? d.toFormat("MM/dd/yyyy hh:mm a") : "—");
 
@@ -478,7 +479,11 @@ export default function RecruiterPerformance() {
   const board = usePagination(sorted, 25, "recruiterPerformance");
   // Submissions grouped by job — reused by the Active Jobs card (no extra fetch).
   const subsByJob = useMemo(() => (subs ? submissionsByJob(subs) : new Map()), [subs]);
-  const names = useMemo(() => allStats.map((s) => s.name).sort((a, b) => a.localeCompare(b)), [allStats]);
+  const isInactive = useInactiveUserMatcher();
+  const names = useMemo(
+    () => allStats.map((s) => s.name).filter((n) => !isInactive(n)).sort((a, b) => a.localeCompare(b)),
+    [allStats, isInactive]
+  );
   const picked = selected ? allStats.find((s) => s.name === selected) ?? null : null;
   const pickedRank = picked ? rankByName.get(picked.name) ?? 0 : 0;
   // Activity is valid only if it was loaded for the current date range.

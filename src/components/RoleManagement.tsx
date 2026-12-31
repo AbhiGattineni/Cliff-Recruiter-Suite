@@ -45,6 +45,7 @@ export default function RoleManagement() {
       await setUserActive(uid, active);
       await qc.invalidateQueries({ queryKey: ["allUserProfiles"] });
       await qc.invalidateQueries({ queryKey: ["teamTimesheets"] });
+      await qc.invalidateQueries({ queryKey: ["consultantProfiles"] });
     } catch (e) {
       setError(friendlyError(e));
     } finally {

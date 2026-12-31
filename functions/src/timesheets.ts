@@ -203,6 +203,26 @@ export async function setActive(targetUid: string, active: boolean): Promise<Use
     },
     { merge: true }
   );
+  // Mirror active status into staffDirectory immediately for staff roles so
+  // every staff member's dropdowns hide deactivated accounts without waiting
+  // for a manual sync. Consultants are not staff and are filtered directly
+  // from userProfiles.
+  const role = String(data.role ?? "");
+  const isStaffRole = role === "admin" || role === "manager" || role === "employee" || role === "benchsales";
+  const email = String(data.email ?? "").trim().toLowerCase();
+  const displayName = String(data.displayName ?? "").trim();
+  const name = displayName && !displayName.includes("@") ? displayName.slice(0, 120) : "";
+  if (isStaffRole && (email || name)) {
+    await db.collection("staffDirectory").doc(targetUid).set(
+      {
+        email,
+        name,
+        active,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
   const updated = await ref.get();
   return rowToProfile(targetUid, updated.data()!);
 }

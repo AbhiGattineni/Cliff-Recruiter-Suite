@@ -20,7 +20,7 @@ import {
   updateIssue,
   uploadAttachment,
 } from "../lib/board";
-import { StaffMember, SyncReport, subscribeDirectory, syncFromProfiles } from "../lib/staffDirectory";
+import { StaffMember, SyncReport, buildInactiveMatcher, subscribeAllDirectory, syncFromProfiles } from "../lib/staffDirectory";
 import WorkBoardActivity from "./WorkBoardActivity";
 import WorkBoardPhotos from "./WorkBoardPhotos";
 import "./WorkBoard.css";
@@ -73,8 +73,9 @@ export default function WorkBoard() {
 
   // Staff directory for the assignee dropdown. If it can't be read (rules not
   // deployed yet), the board still works with the people found on issues.
-  const [staff, setStaff] = useState<StaffMember[]>([]);
-  useEffect(() => subscribeDirectory(setStaff, () => setStaff([])), []);
+  const [allStaff, setAllStaff] = useState<StaffMember[]>([]);
+  useEffect(() => subscribeAllDirectory(setAllStaff, () => setAllStaff([])), []);
+  const isInactive = useMemo(() => buildInactiveMatcher(allStaff), [allStaff]);
 
   useEffect(
     () =>
@@ -90,16 +91,22 @@ export default function WorkBoard() {
 
   const people = useMemo<Person[]>(() => {
     const m = new Map<string, Person>();
-    for (const s of staff) m.set(s.email, { email: s.email, name: s.name, inDirectory: true });
+    for (const s of allStaff) {
+      if (s.active && s.email) m.set(s.email, { email: s.email, name: s.name, inDirectory: true });
+    }
     const extra = [me, ...(issues ?? []).map((i) => i.assignee)];
-    for (const e of extra) if (e && !m.has(e)) m.set(e, { email: e, name: fallbackName(e), inDirectory: false });
+    for (const e of extra) {
+      if (e && !m.has(e) && !isInactive(e)) m.set(e, { email: e, name: fallbackName(e), inDirectory: false });
+    }
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [staff, issues, me]);
+  }, [allStaff, issues, me, isInactive]);
 
   const nameOf = useMemo(() => {
-    const m = new Map(people.map((p) => [p.email, p.name]));
+    const m = new Map<string, string>();
+    for (const s of allStaff) if (s.email) m.set(s.email, s.name);
+    for (const p of people) if (!m.has(p.email)) m.set(p.email, p.name);
     return (email: string) => m.get(email) ?? fallbackName(email);
-  }, [people]);
+  }, [allStaff, people]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -665,6 +672,11 @@ function IssueDialog({
                 ))}
                 <option value="__other__">Someone else — type email…</option>
               </select>
+            )}
+            {!otherMode && draft.assignee && !people.some((p) => p.email === draft.assignee) && (
+              <span className="muted" style={{ display: "block", fontSize: "0.78rem", marginTop: "0.25rem" }}>
+                Currently assigned to {nameOf(draft.assignee)} (inactive) — pick someone above to reassign.
+              </span>
             )}
             {draft.assignee && draft.assignee !== me && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.assignee) && (
               <a className="wb-link" style={{ display: "inline-block", marginRight: 10 }} href={notifyLink(draft, initial, people)}>

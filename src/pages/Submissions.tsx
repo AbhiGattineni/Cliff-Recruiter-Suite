@@ -28,6 +28,7 @@ import {
 } from "../lib/submissionSla";
 import { downloadAskResultCsv } from "../lib/askExport";
 import Pagination, { usePagination } from "../components/Pagination";
+import { useInactiveUserMatcher } from "../lib/staffDirectory";
 
 type Tab = "sla" | "coverage";
 
@@ -163,7 +164,8 @@ export default function Submissions() {
   const byOwner = useMemo(() => groupBy(rows, (r) => r.owner, target), [rows, target]);
   const byClient = useMemo(() => groupBy(rows, (r) => r.client, target), [rows, target]);
   const recruiters = useMemo(() => byRecruiter(rows, target, windowHours), [rows, target, windowHours]);
-  const owners = useMemo(() => ownersIn(all), [all]);
+  const isInactive = useInactiveUserMatcher();
+  const owners = useMemo(() => ownersIn(all).filter((o) => !isInactive(o)), [all, isInactive]);
   const clients = useMemo(
     () => [...new Set(all.map((r) => r.client).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
     [all]

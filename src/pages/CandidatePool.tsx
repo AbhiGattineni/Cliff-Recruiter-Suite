@@ -8,6 +8,7 @@ import LlmUsagePanel from "../components/LlmUsagePanel";
 import Pagination, { usePagination } from "../components/Pagination";
 import MultiSelectFilter, { FilterOption } from "../components/MultiSelectFilter";
 import TopCandidates, { type TopPrefill } from "./TopCandidates";
+import { useInactiveUserMatcher } from "../lib/staffDirectory";
 
 const dateOnly = (s: string) => (s ? s.split(/\s+/)[0] : "—");
 
@@ -156,6 +157,8 @@ export default function CandidatePool() {
     return candidates.filter((c) => c.roles.some((r) => matchRoles.has(r)));
   }, [candidates, matchRoles]);
 
+  const isInactive = useInactiveUserMatcher();
+
   // Dropdown options come from the JD-matched set, so they never offer a value
   // that can only produce an empty table.
   const options = useMemo(
@@ -164,9 +167,11 @@ export default function CandidatePool() {
       roles: facet(jdMatched, (c) => (c.roles.length ? c.roles : [c.latestRole || ""])),
       clients: facet(jdMatched, (c) => [c.latestClient || ""]),
       statuses: facet(jdMatched, (c) => [c.status || ""]),
-      recruiters: facet(jdMatched, (c) => [c.latestRecruiter || ""]),
+      recruiters: facet(jdMatched, (c) => [c.latestRecruiter || ""]).filter(
+        (o) => o.value === BLANK || !isInactive(o.label)
+      ),
     }),
-    [jdMatched]
+    [jdMatched, isInactive]
   );
 
   // Step 2: the filter bar.

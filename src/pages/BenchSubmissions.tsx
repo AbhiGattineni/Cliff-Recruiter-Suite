@@ -11,6 +11,9 @@ import { friendlyError } from "../lib/errors";
 import ColumnFilter from "../components/ColumnFilter";
 import Pagination, { usePagination } from "../components/Pagination";
 import { Sort, nextSort, sortRows, sortIndicator } from "../lib/tableSort";
+import { useInactiveUserMatcher } from "../lib/staffDirectory";
+
+const PERSON_COL_RE = /recruiter|submitted\s*by|account\s*manager|recruitment\s*manager|sales\s*manager|owner/i;
 
 type Coverage = "all" | "covered" | "idle";
 
@@ -142,6 +145,7 @@ export default function BenchSubmissions() {
     },
   });
 
+  const isInactive = useInactiveUserMatcher();
   const [benchFilters, setBenchFilters] = useState<ColumnSelections>({});
   const [search, setSearch] = useState("");
   const [benchSort, setBenchSort] = useState<Sort | null>(null);
@@ -509,7 +513,11 @@ export default function BenchSubmissions() {
                               </button>
                               <ColumnFilter
                                 column={c}
-                                options={optionsForColumn(benchPool, c, benchFilters, benchCell)}
+                                options={
+                                  PERSON_COL_RE.test(c)
+                                    ? optionsForColumn(benchPool, c, benchFilters, benchCell).filter((v) => !isInactive(v))
+                                    : optionsForColumn(benchPool, c, benchFilters, benchCell)
+                                }
                                 selected={benchFilters[c] ?? []}
                                 onChange={(v) => setBenchFilters((f) => ({ ...f, [c]: v }))}
                               />
