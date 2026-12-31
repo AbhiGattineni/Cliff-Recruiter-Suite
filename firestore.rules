@@ -44,8 +44,25 @@ service cloud.firestore {
     // Everything below asks for staff explicitly. "Signed in" is no longer a
     // sufficient test for anything, because signing in no longer implies
     // working here.
+    function isManager() {
+      return myRole() in ["bdm", "recruiter_manager", "bench_sales_manager", "manager"];
+    }
+
+    function isLead() {
+      return myRole() == "admin" || isManager();
+    }
+
     function isStaff() {
-      return myRole() in ["admin", "manager", "employee", "benchsales"];
+      return myRole() in [
+        "admin",
+        "bdm",
+        "recruiter_manager",
+        "bench_sales_manager",
+        "manager",
+        "recruiter",
+        "benchsales",
+        "employee"
+      ];
     }
 
     // Timesheets/leave/roles: reads happen directly from the client (cheaper
@@ -57,8 +74,8 @@ service cloud.firestore {
     match /userProfiles/{uid} {
       // Your own profile is how the app learns your role, so everyone can read
       // theirs. Reading anyone else's, or listing the roster, is staff-only.
-      allow get: if request.auth != null && (request.auth.uid == uid || myRole() in ["admin", "manager"]);
-      allow list: if myRole() in ["admin", "manager"];
+      allow get: if request.auth != null && (request.auth.uid == uid || isLead());
+      allow list: if isLead();
       allow write: if false;
     }
 
@@ -67,7 +84,7 @@ service cloud.firestore {
     // own collection, with rates and approval attached.
     match /timesheetEntries/{entryId} {
       allow get, list: if isStaff() &&
-        (resource.data.uid == request.auth.uid || myRole() in ["admin", "manager"]);
+        (resource.data.uid == request.auth.uid || isLead());
       allow write: if false;
     }
 
@@ -85,19 +102,19 @@ service cloud.firestore {
       // Split rather than one `write`: on a delete there is no
       // request.resource to validate, so the shape check belongs only on the
       // writes that carry a document.
-      allow create, update: if myRole() in ["admin", "manager"]
+      allow create, update: if isLead()
         && request.resource.data.date == date
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 120;
-      allow delete: if myRole() in ["admin", "manager"];
+      allow delete: if isLead();
     }
 
     match /leaveRequests/{leaveId} {
       allow get, list: if isStaff() && (
         resource.data.uid == request.auth.uid ||
         myRole() == "admin" ||
-        (myRole() == "manager" && resource.data.role in ["employee", "benchsales"])
+        (isManager() && resource.data.role in ["recruiter", "benchsales", "employee"])
       );
       allow write: if false;
     }
@@ -220,7 +237,7 @@ service cloud.firestore {
         && request.resource.data.title.size() <= 200
         && request.resource.data.status in ["todo", "in_progress", "in_review", "done"]
         && request.resource.data.type in ["story", "task", "bug", "epic"];
-      allow delete: if myRole() in ["admin", "manager"]
+      allow delete: if isLead()
         || (isStaff() && resource.data.reporter == request.auth.token.email);
     }
 
@@ -239,13 +256,13 @@ service cloud.firestore {
         && (uid == request.auth.uid
               ? request.resource.data.email == request.auth.token.email.lower()
                 && request.resource.data.get("active", true) == true
-              : myRole() in ["admin", "manager"])
+              : isLead())
         && request.resource.data.keys().hasOnly(["email", "name", "active", "updatedAt"])
         && request.resource.data.email is string
         && request.resource.data.name is string
         && request.resource.data.name.size() <= 120
         && request.resource.data.get("active", true) is bool;
-      allow delete: if myRole() in ["admin", "manager"];
+      allow delete: if isLead();
     }
 
     // Work Board comments: staff read; you write and edit your own;
@@ -267,7 +284,7 @@ service cloud.firestore {
         && request.resource.data.text.size() <= 5000
         && request.resource.data.editedAt == request.time;
       allow delete: if isStaff()
-        && (resource.data.author == request.auth.token.email || myRole() in ["admin", "manager"]);
+        && (resource.data.author == request.auth.token.email || isLead());
     }
 
     // Work Board history log: staff read; written by the person making the
@@ -297,7 +314,7 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
       allow update: if false;
       allow delete: if isStaff()
-        && (resource.data.uploadedBy == request.auth.token.email || myRole() in ["admin", "manager"]);
+        && (resource.data.uploadedBy == request.auth.token.email || isLead());
     }
 
     // ---- Candidate Pool ----------------------------------------------------
@@ -317,7 +334,7 @@ service cloud.firestore {
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 200;
       allow delete: if isStaff()
-        && (resource.data.addedBy == request.auth.token.email || myRole() in ["admin", "manager"]);
+        && (resource.data.addedBy == request.auth.token.email || isLead());
     }
 
     // Comments on Candidate Pool candidates. The parent document is a small
@@ -343,7 +360,7 @@ service cloud.firestore {
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 3000;
         allow delete: if isStaff()
-          && (resource.data.author == request.auth.token.email || myRole() in ["admin", "manager"]);
+          && (resource.data.author == request.auth.token.email || isLead());
       }
     }
 

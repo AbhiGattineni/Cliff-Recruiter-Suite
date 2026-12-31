@@ -21,6 +21,7 @@ import {
   uploadAttachment,
 } from "../lib/board";
 import { StaffMember, SyncReport, buildInactiveMatcher, subscribeAllDirectory, syncFromProfiles } from "../lib/staffDirectory";
+import { isLeadRole } from "../lib/timesheets";
 import WorkBoardActivity from "./WorkBoardActivity";
 import WorkBoardPhotos from "./WorkBoardPhotos";
 import "./WorkBoard.css";
@@ -40,8 +41,7 @@ type Person = { email: string; name: string; inDirectory: boolean };
 export default function WorkBoard() {
   const { user, profile } = useAuth();
   const me = (user?.email ?? "").toLowerCase();
-  const myRole = (profile as unknown as { role?: string } | null)?.role ?? "";
-  const canSync = myRole === "admin" || myRole === "manager";
+  const canSync = isLeadRole(profile?.role);
   const [syncing, setSyncing] = useState(false);
   const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);

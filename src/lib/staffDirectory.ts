@@ -23,6 +23,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../firebase";
 import { useAuth } from "../context/AuthContext";
+import { STAFF_ROLES, isLeadRole, type Role } from "./timesheets";
 
 export interface StaffMember {
   uid: string;
@@ -31,7 +32,6 @@ export interface StaffMember {
   active: boolean;
 }
 
-const STAFF_ROLES = ["admin", "manager", "employee", "benchsales"];
 const DIR = collection(db, "staffDirectory");
 
 const nameFromEmail = (email: string) =>
@@ -199,8 +199,8 @@ export async function syncFromProfiles(): Promise<SyncReport> {
     };
 
     if (role === "consultant") { drop(); continue; } // consultants are not staff; not worth listing
-    if (!STAFF_ROLES.includes(role)) {
-      report.skipped.push({ who, reason: role ? `role is "${role}" — needs admin, manager, employee or benchsales` : "no role assigned yet" });
+    if (!(STAFF_ROLES as string[]).includes(role)) {
+      report.skipped.push({ who, reason: role ? `role is "${role}" — needs a staff role` : "no role assigned yet" });
       drop();
       continue;
     }
@@ -253,11 +253,11 @@ export function useStaffDirectorySync() {
   const email = user?.email;
 
   useEffect(() => {
-    if (!uid || !email || !role || !STAFF_ROLES.includes(role)) return;
+    if (!uid || !email || !role || !(STAFF_ROLES as string[]).includes(role)) return;
     const profileData = (profile ?? {}) as unknown as Record<string, unknown>;
     const name = realName(user?.displayName) || pickName(profileData, email);
     registerSelf(uid, email, name).catch((e) => console.warn("staffDirectory: could not register self", e));
-    if (role === "admin" || role === "manager") {
+    if (isLeadRole(role as Role)) {
       syncFromProfiles().catch((e) => console.warn("staffDirectory: sync from profiles failed", e));
     }
     // Once per sign-in, not on every profile object change.

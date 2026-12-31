@@ -42,7 +42,7 @@ import PieChart from "../components/PieChart";
 import Modal from "../components/Modal";
 import Pagination, { usePagination } from "../components/Pagination";
 import ActiveJobsCard from "../components/ActiveJobsCard";
-import { listTeamTimesheets, listMyTimesheets, listLeaveRequests, listMyLeaves, TimesheetEntry, LeaveRequest } from "../lib/timesheets";
+import { isLeadRole, listTeamTimesheets, listMyTimesheets, listLeaveRequests, listMyLeaves, TimesheetEntry, LeaveRequest } from "../lib/timesheets";
 import {
   buildEffortIndex,
   effortFor,
@@ -299,7 +299,7 @@ export default function RecruiterPerformance() {
   // Everyone's timesheets, or just your own — decided below by role, and
   // enforced server-side by firestore.rules either way (an employee's query
   // is uid-scoped, so their browser never receives anyone else's entries).
-  const canSeeTeamHours = profile?.role === "admin" || profile?.role === "manager";
+  const canSeeTeamHours = isLeadRole(profile?.role);
   const myNameKey = nameKey(profile?.displayName || profile?.email || user?.displayName || user?.email || "");
   // Weekly activity (job-board / pipeline / mail-merge counts) — loaded on demand,
   // held in memory for the session and reused across recruiters (nothing stored).

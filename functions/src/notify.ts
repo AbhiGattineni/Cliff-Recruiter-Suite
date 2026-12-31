@@ -212,7 +212,9 @@ function leaveDates(l: LeaveRequest): string {
 
 /** Who may decide a request, mirroring canDecide in timesheets.ts. */
 function approverRoles(requester: Role): Role[] {
-  return requester === "employee" || requester === "benchsales" ? ["admin", "manager"] : ["admin"];
+  return requester === "employee" || requester === "recruiter" || requester === "benchsales"
+    ? ["admin", "bdm", "recruiter_manager", "bench_sales_manager", "manager"]
+    : ["admin"];
 }
 
 export function notifyLeaveRequested(leave: LeaveRequest): Promise<void> {

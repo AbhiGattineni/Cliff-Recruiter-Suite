@@ -11,6 +11,8 @@ import {
   TimesheetEntry,
   JobHours,
   BenchHours,
+  TicketHours,
+  timesheetPickersForRole,
 } from "../../lib/timesheets";
 import {
   EXPECTED_DAILY_HOURS,
@@ -22,8 +24,10 @@ import {
 import { listHolidays, holidayDateSet } from "../../lib/holidays";
 import { listOpenJobs } from "../../lib/openJobs";
 import { listBenchOptions } from "../../lib/benchOptions";
+import { Issue, subscribeIssues } from "../../lib/board";
 import JobHoursPicker from "./JobHoursPicker";
 import BenchHoursPicker from "./BenchHoursPicker";
+import TicketHoursPicker from "./TicketHoursPicker";
 import { useAuth } from "../../context/AuthContext";
 
 // The server only accepts today's date, decided in the team's zone and on the
@@ -61,8 +65,10 @@ function StatusPill({ status, hours, holiday }: { status: DayStatus; hours: numb
 
 export default function MyTimesheetTab() {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const uid = user!.uid;
+  const myEmail = (user?.email ?? profile?.email ?? "").trim().toLowerCase();
+  const pickers = timesheetPickersForRole(profile?.role);
   const from = DateTime.local().minus({ days: RANGE_DAYS }).toFormat("yyyy-MM-dd");
   const to = todayIso();
 
@@ -77,16 +83,37 @@ export default function MyTimesheetTab() {
     return m;
   }, [entriesQ.data]);
 
-  // Open requirements for the picker — cached, so switching dates doesn't refetch.
-  const openJobsQ = useQuery({ queryKey: ["openJobs"], queryFn: listOpenJobs, staleTime: 10 * 60_000 });
-  // Offered to everyone, not just the benchsales role: a recruiter who spent
-  // an afternoon on the bench should be able to say so, and gating the picker
-  // on the role would make that unloggable for the sake of a tidier form.
+  // Only fetch the pickers this role actually uses.
+  const openJobsQ = useQuery({
+    queryKey: ["openJobs"],
+    queryFn: listOpenJobs,
+    staleTime: 10 * 60_000,
+    enabled: pickers.jobs,
+  });
   const benchOptionsQ = useQuery({
     queryKey: ["benchOptions"],
     queryFn: listBenchOptions,
     staleTime: 10 * 60_000,
+    enabled: pickers.bench,
   });
+
+  // Strictly assigned Work Board tickets for BDM / regular users / admins.
+  const [boardIssues, setBoardIssues] = useState<Issue[] | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pickers.tickets) return;
+    return subscribeIssues(
+      (list) => {
+        setBoardIssues(list);
+        setBoardError(null);
+      },
+      (e) => setBoardError(friendlyError(e))
+    );
+  }, [pickers.tickets]);
+  const myAssignedTickets = useMemo(
+    () => (boardIssues ?? []).filter((i) => (i.assignee ?? "").trim().toLowerCase() === myEmail),
+    [boardIssues, myEmail]
+  );
 
   // Company holidays — days nobody owes a timesheet for. Read by everyone, set
   // by admins and managers on the Holidays tab.
@@ -118,6 +145,7 @@ export default function MyTimesheetTab() {
   const [workedOn, setWorkedOn] = useState("");
   const [jobs, setJobs] = useState<JobHours[]>([]);
   const [bench, setBench] = useState<BenchHours[]>([]);
+  const [tickets, setTickets] = useState<TicketHours[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -134,6 +162,7 @@ export default function MyTimesheetTab() {
     setWorkedOn(existing?.workedOn ?? "");
     setJobs(existing?.jobs ?? []);
     setBench(existing?.bench ?? []);
+    setTickets(existing?.tickets ?? []);
     // A rollover under an open tab means anything typed was for yesterday, and
     // yesterday is now closed — say so rather than silently moving the date.
     if (rolledOver) {
@@ -147,22 +176,22 @@ export default function MyTimesheetTab() {
   // A holiday is not a short day — nothing was owed — so the shortfall
   // warning below must not fire on one.
   const todayIsHoliday = holidayDates.has(date);
-  // The day's total is every requirement plus every bench submission. A
-  // recruiter fills the first, a bench sales recruiter the second, and anyone
-  // whose day was both fills both.
   const jobTotal =
     Math.round(
       (jobs.reduce((s, j) => s + (Number(j.hours) || 0), 0) +
-        bench.reduce((s, b) => s + (Number(b.hours) || 0), 0)) *
+        bench.reduce((s, b) => s + (Number(b.hours) || 0), 0) +
+        tickets.reduce((s, t) => s + (Number(t.hours) || 0), 0)) *
         100
     ) / 100;
   // Block saving a row left at zero — it reads as "worked on, no time".
   const jobsIncomplete =
-    jobs.some((j) => !(Number(j.hours) > 0)) || bench.some((b) => !(Number(b.hours) > 0));
-  // Date, hours and at least one requirement or submission are all mandatory —
+    jobs.some((j) => !(Number(j.hours) > 0)) ||
+    bench.some((b) => !(Number(b.hours) > 0)) ||
+    tickets.some((t) => !(Number(t.hours) > 0));
+  // Date, hours and at least one item are all mandatory —
   // hours is derived from the split, so requiring a row also requires hours.
   const canSave =
-    !!date && jobs.length + bench.length > 0 && jobTotal > 0 && !jobsIncomplete;
+    !!date && jobs.length + bench.length + tickets.length > 0 && jobTotal > 0 && !jobsIncomplete;
 
   const submit = async () => {
     if (!canSave) return;
@@ -170,7 +199,7 @@ export default function MyTimesheetTab() {
     setError(null);
     setSaved(false);
     try {
-      await saveTimesheetEntry(date, jobTotal, workedOn, jobs, undefined, bench);
+      await saveTimesheetEntry(date, jobTotal, workedOn, jobs, undefined, bench, tickets);
       await qc.invalidateQueries({ queryKey: ["myTimesheets"] });
       await qc.invalidateQueries({ queryKey: ["teamTimesheets"] });
       setSaved(true);
@@ -323,32 +352,47 @@ export default function MyTimesheetTab() {
             </label>
             <input type="number" value={jobTotal || ""} placeholder="0" disabled readOnly />
             <span className="muted" style={{ fontSize: "0.78rem" }}>
-              Total from the requirements and bench submissions below — add one to set hours.
+              Total from the items logged below — add one to set hours.
             </span>
           </div>
         </div>
 
-        <JobHoursPicker
-          jobs={jobs}
-          options={openJobsQ.data ?? []}
-          loading={openJobsQ.isLoading}
-          error={openJobsQ.error ? friendlyError(openJobsQ.error) : null}
-          onChange={setJobs}
-          required={bench.length === 0}
-        />
-        <BenchHoursPicker
-          bench={bench}
-          options={benchOptionsQ.data ?? []}
-          loading={benchOptionsQ.isLoading}
-          error={benchOptionsQ.error ? friendlyError(benchOptionsQ.error) : null}
-          onChange={setBench}
-        />
+        {(pickers.jobs || jobs.length > 0) && (
+          <JobHoursPicker
+            jobs={jobs}
+            options={openJobsQ.data ?? []}
+            loading={openJobsQ.isLoading}
+            error={openJobsQ.error ? friendlyError(openJobsQ.error) : null}
+            onChange={setJobs}
+            required={pickers.jobs && bench.length === 0 && tickets.length === 0}
+          />
+        )}
+        {(pickers.bench || bench.length > 0) && (
+          <BenchHoursPicker
+            bench={bench}
+            options={benchOptionsQ.data ?? []}
+            loading={benchOptionsQ.isLoading}
+            error={benchOptionsQ.error ? friendlyError(benchOptionsQ.error) : null}
+            onChange={setBench}
+            required={pickers.bench && jobs.length === 0 && tickets.length === 0}
+          />
+        )}
+        {(pickers.tickets || tickets.length > 0) && (
+          <TicketHoursPicker
+            tickets={tickets}
+            options={myAssignedTickets}
+            loading={boardIssues === null && !boardError}
+            error={boardError}
+            onChange={setTickets}
+            required={pickers.tickets && jobs.length === 0 && bench.length === 0}
+          />
+        )}
         <div className="field">
           <label>Notes (optional)</label>
           <textarea
             rows={3}
             style={{ minHeight: 70 }}
-            placeholder="Anything worth noting — calls, screening, admin, or work not tied to a requirement."
+            placeholder="Anything worth noting — calls, screening, admin, or extra context."
             value={workedOn}
             onChange={(e) => setWorkedOn(e.target.value)}
           />
@@ -361,7 +405,7 @@ export default function MyTimesheetTab() {
         )}
         {jobsIncomplete && (
           <p style={{ fontSize: "0.82rem", color: "var(--danger)" }}>
-            Enter hours for every requirement you added, or remove the ones you haven&#39;t.
+            Enter hours for every item you added, or remove the ones you haven&#39;t.
           </p>
         )}
         {/* A full day is 9h. Said plainly and left as a warning rather than a
@@ -370,7 +414,7 @@ export default function MyTimesheetTab() {
         {jobTotal > 0 && jobTotal < EXPECTED_DAILY_HOURS && !todayIsHoliday && (
           <p className="alert warn" style={{ fontSize: "0.82rem", padding: "0.5rem 0.7rem" }}>
             That&#39;s {Math.round((EXPECTED_DAILY_HOURS - jobTotal) * 100) / 100}h short of a full{" "}
-            {EXPECTED_DAILY_HOURS}h day. Add the missing time against a requirement if you worked it — you can
+            {EXPECTED_DAILY_HOURS}h day. Add the missing time if you worked it — you can
             still save a shorter day for a half day or leave.
           </p>
         )}
@@ -383,8 +427,7 @@ export default function MyTimesheetTab() {
           {saving ? <span className="spinner" /> : "Save"}
         </button>
         <p className="muted" style={{ fontSize: "0.78rem", marginTop: "0.5rem", marginBottom: 0 }}>
-          Date, hours and at least one requirement or bench submission worked on are all required. A
-          full working day is{" "}
+          Date, hours and at least one item worked on are all required. A full working day is{" "}
           {EXPECTED_DAILY_HOURS} hours.
         </p>
       </div>
@@ -424,7 +467,7 @@ export default function MyTimesheetTab() {
                         {e ? d.hours : <span className="muted">—</span>}
                       </td>
                       <td style={{ whiteSpace: "normal" }}>
-                        {e?.jobs?.length || e?.bench?.length ? (
+                        {e?.jobs?.length || e?.bench?.length || e?.tickets?.length ? (
                           <>
                             {(e?.jobs ?? []).map((j) => (
                               <span className="pill grey" key={j.jobCode} style={{ marginRight: "0.3rem" }}>
@@ -439,6 +482,16 @@ export default function MyTimesheetTab() {
                                 title={[b.vendor, b.jobTitle].filter(Boolean).join(" · ")}
                               >
                                 {b.consultant || "bench"} · {b.hours}h
+                              </span>
+                            ))}
+                            {(e?.tickets ?? []).map((t) => (
+                              <span
+                                className="pill green"
+                                key={t.key}
+                                style={{ marginRight: "0.3rem" }}
+                                title={t.title || undefined}
+                              >
+                                {t.key} · {t.hours}h
                               </span>
                             ))}
                           </>

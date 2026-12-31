@@ -14,7 +14,7 @@
 import { randomUUID } from "node:crypto";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
-import { UserProfile, Role } from "./timesheets.js";
+import { UserProfile, Role, LEAD_ROLES } from "./timesheets.js";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const OT_THRESHOLD_HOURS = 40;
@@ -64,7 +64,7 @@ export interface ConsultantTimesheet {
   decisionNote: string;
 }
 
-function requireStaff(actor: UserProfile, roles: Role[] = ["admin", "manager"]): void {
+function requireStaff(actor: UserProfile, roles: Role[] = LEAD_ROLES): void {
   if (!roles.includes(actor.role)) {
     throw new Error("You don't have permission to do this.");
   }

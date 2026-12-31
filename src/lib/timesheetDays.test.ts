@@ -12,6 +12,7 @@ const entry = (date: string, hours: number): TimesheetEntry => ({
   hours,
   jobs: [{ jobCode: "CS-1", jobTitle: "Dev", client: "X", hours }],
   bench: [],
+  tickets: [],
   workedOn: "",
   filledByUid: null,
   filledByName: null,

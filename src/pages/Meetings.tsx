@@ -13,6 +13,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { DateTime } from "luxon";
 import { useAuth } from "../context/AuthContext";
 import { errorDetail } from "../lib/errors";
+import { isLeadRole } from "../lib/timesheets";
 import {
   listMeetings,
   getMeeting,
@@ -238,7 +239,7 @@ function MeetingDetail({
 
 export default function Meetings() {
   const { profile, profileLoading } = useAuth();
-  const canSee = profile?.role === "admin" || profile?.role === "manager";
+  const canSee = isLeadRole(profile?.role);
   const isAdmin = profile?.role === "admin";
   const [openId, setOpenId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());

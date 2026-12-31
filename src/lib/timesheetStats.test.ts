@@ -21,6 +21,7 @@ const entry = (over: Partial<TimesheetEntry>): TimesheetEntry => ({
   email: "guru@cliff-services.com",
   displayName: "Guru Deepthi",
   bench: [],
+  tickets: [],
   date: "2026-08-04",
   hours: 8,
   jobs: [],

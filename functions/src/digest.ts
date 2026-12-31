@@ -107,7 +107,7 @@ export interface Activity {
 // ---- The team roster ---------------------------------------------------------
 
 /** Roles listed in "By recruiter": bench sales recruiters only. */
-const RECRUITER_ROLES = ["benchsales"];
+const RECRUITER_ROLES = ["benchsales", "bench_sales_manager"];
 
 const nameFromEmail = (email: string) =>
   email.split("@")[0].split(/[._-]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(" ");

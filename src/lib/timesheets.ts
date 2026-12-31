@@ -26,22 +26,69 @@ import { setServerNow, todayInZone } from "./serverClock";
  * at a client, who signs in only to file billable hours — see
  * functions/src/timesheets.ts.
  */
-export type Role = "admin" | "manager" | "employee" | "benchsales" | "consultant";
+export type Role =
+  | "admin"
+  | "bdm"
+  | "recruiter_manager"
+  | "bench_sales_manager"
+  | "manager"
+  | "recruiter"
+  | "benchsales"
+  | "employee"
+  | "consultant";
 
-export const ROLES: Role[] = ["admin", "manager", "employee", "benchsales", "consultant"];
+export const MANAGER_ROLES: Role[] = ["bdm", "recruiter_manager", "bench_sales_manager", "manager"];
+
+export const LEAD_ROLES: Role[] = ["admin", ...MANAGER_ROLES];
+
+export const NON_MANAGER_STAFF_ROLES: Role[] = ["recruiter", "benchsales", "employee"];
+
+export const STAFF_ROLES: Role[] = [...LEAD_ROLES, ...NON_MANAGER_STAFF_ROLES];
+
+export const ROLES: Role[] = [...STAFF_ROLES, "consultant"];
 
 /** What each role is called in the UI. The stored value stays a bare word. */
 export const ROLE_LABELS: Record<Role, string> = {
   admin: "admin",
+  bdm: "BDM (Business Development Manager)",
+  recruiter_manager: "recruiter manager",
+  bench_sales_manager: "bench sales manager",
   manager: "manager",
-  employee: "employee",
+  recruiter: "recruiter",
   benchsales: "bench sales recruiter",
+  employee: "employee",
   consultant: "consultant",
 };
 
 /** Staff see the recruiter suite; consultants see only their own portal. */
 export function isStaff(role: Role | undefined | null): boolean {
   return !!role && role !== "consultant";
+}
+
+export function isManagerRole(role: Role | undefined | null): boolean {
+  return !!role && MANAGER_ROLES.includes(role);
+}
+
+/** Admins and all manager roles share the same management privileges. */
+export function isLeadRole(role: Role | undefined | null): boolean {
+  return role === "admin" || isManagerRole(role);
+}
+
+/** Which timesheet pickers a given role uses. */
+export function timesheetPickersForRole(role: Role | undefined | null): {
+  jobs: boolean;
+  bench: boolean;
+  tickets: boolean;
+} {
+  if (role === "admin") return { jobs: true, bench: true, tickets: true };
+  if (role === "recruiter" || role === "recruiter_manager") {
+    return { jobs: true, bench: false, tickets: false };
+  }
+  if (role === "benchsales" || role === "bench_sales_manager") {
+    return { jobs: false, bench: true, tickets: false };
+  }
+  // BDM, employee, legacy manager, or unknown staff role log against assigned Work Board tickets.
+  return { jobs: false, bench: false, tickets: true };
 }
 
 export interface UserProfile {
@@ -147,18 +194,27 @@ export interface BenchHours {
   hours: number;
 }
 
+export interface TicketHours {
+  issueId: string;
+  key: string;
+  title: string;
+  hours: number;
+}
+
 export interface TimesheetEntry {
   id: string;
   uid: string;
   email: string;
   displayName: string;
   date: string; // YYYY-MM-DD
-  /** Total for the day — the sum of `jobs` when any are booked. */
+  /** Total for the day — the sum of `jobs`, `bench`, and `tickets` when any are booked. */
   hours: number;
   /** Per-requirement split. Empty on older entries. */
   jobs: JobHours[];
   /** Per-bench-submission split, for bench sales. Empty for everyone else. */
   bench: BenchHours[];
+  /** Per-Work-Board-ticket split, for BDM and regular users. Empty for everyone else. */
+  tickets: TicketHours[];
   workedOn: string;
   /** Set when a manager/admin filled this day for the person, not the person themselves. */
   filledByUid: string | null;
@@ -193,6 +249,14 @@ function rowToEntry(id: string, x: DocumentData): TimesheetEntry {
           hours: Number(b?.hours) || 0,
         }))
       : [],
+    tickets: Array.isArray(x.tickets)
+      ? (x.tickets as DocumentData[]).map((t) => ({
+          issueId: String(t?.issueId ?? ""),
+          key: String(t?.key ?? ""),
+          title: String(t?.title ?? ""),
+          hours: Number(t?.hours) || 0,
+        }))
+      : [],
     workedOn: String(x.workedOn ?? ""),
     filledByUid: x.filledByUid ? String(x.filledByUid) : null,
     filledByName: x.filledByName ? String(x.filledByName) : null,
@@ -215,7 +279,8 @@ export async function saveTimesheetEntry(
   workedOn: string,
   jobs: JobHours[] = [],
   forUid?: string,
-  bench: BenchHours[] = []
+  bench: BenchHours[] = [],
+  tickets: TicketHours[] = []
 ): Promise<TimesheetEntry> {
   ensureConfigured();
   const callable = httpsCallable<
@@ -226,6 +291,7 @@ export async function saveTimesheetEntry(
       workedOn: string;
       jobs: JobHours[];
       bench: BenchHours[];
+      tickets: TicketHours[];
       forUid?: string;
     },
     { ok: boolean; entry: TimesheetEntry }
@@ -237,6 +303,7 @@ export async function saveTimesheetEntry(
     workedOn,
     jobs,
     bench,
+    tickets,
     ...(forUid ? { forUid } : {}),
   });
   return res.data.entry;
@@ -357,8 +424,9 @@ export async function listLeaveRequests(role: Role): Promise<LeaveRequest[]> {
   // roles, not just "employee" — a bench sales recruiter whose leave never
   // reached their manager could never have it approved, and their approved
   // days would be missing from the Team Dashboard's day list too.
-  const q =
-    role === "manager" ? query(base, where("role", "in", ["employee", "benchsales"])) : query(base);
+  const q = isManagerRole(role)
+    ? query(base, where("role", "in", NON_MANAGER_STAFF_ROLES))
+    : query(base);
   const snap = await getDocs(q);
   return snap.docs
     .map((d) => rowToLeave(d.id, d.data()))

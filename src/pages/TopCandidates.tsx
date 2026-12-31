@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../context/AuthContext";
 import { friendlyError } from "../lib/errors";
+import { isLeadRole } from "../lib/timesheets";
 import {
   RESUME_ACCEPT,
   TopCandidate,
@@ -33,8 +34,7 @@ export default function TopCandidates({
 }) {
   const { user, profile } = useAuth();
   const me = user?.email ?? "";
-  const role = (profile as unknown as { role?: string } | null)?.role ?? "";
-  const isLead = role === "admin" || role === "manager";
+  const isLead = isLeadRole(profile?.role);
 
   const [rows, setRows] = useState<TopCandidate[] | null>(null);
   const [error, setError] = useState<string | null>(null);

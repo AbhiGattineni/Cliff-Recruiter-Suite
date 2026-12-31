@@ -12,6 +12,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../context/AuthContext";
 import { useLang } from "../context/LangContext";
+import { isLeadRole } from "../lib/timesheets";
 import AskCard from "../components/ask/AskCard";
 import { AskPlan, AskResult, runPlan, sanitizePlan } from "../lib/askEngine";
 import { SUGGESTED_PROMPTS } from "../lib/askCatalog";
@@ -58,8 +59,7 @@ export default function Home() {
   const { user, profile, profileLoading } = useAuth();
   const { lang } = useLang();
 
-  const canAsk =
-    profile?.role === "admin" || profile?.role === "manager";
+  const canAsk = isLeadRole(profile?.role);
 
   const isAdmin = profile?.role === "admin";
 

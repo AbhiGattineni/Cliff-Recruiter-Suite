@@ -22,14 +22,37 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
  * on bench submissions, and a timesheet that can only name requirements
  * records none of it. Everything else they can reach, an employee can too.
  */
-export type Role = "admin" | "manager" | "employee" | "benchsales" | "consultant";
+export type Role =
+  | "admin"
+  | "bdm"
+  | "recruiter_manager"
+  | "bench_sales_manager"
+  | "manager"
+  | "recruiter"
+  | "benchsales"
+  | "employee"
+  | "consultant";
 
-export const STAFF_ROLES: Role[] = ["admin", "manager", "employee", "benchsales"];
+export const MANAGER_ROLES: Role[] = ["bdm", "recruiter_manager", "bench_sales_manager", "manager"];
+
+export const LEAD_ROLES: Role[] = ["admin", ...MANAGER_ROLES];
+
+export const NON_MANAGER_STAFF_ROLES: Role[] = ["recruiter", "benchsales", "employee"];
+
+export const STAFF_ROLES: Role[] = [...LEAD_ROLES, ...NON_MANAGER_STAFF_ROLES];
 
 export const ROLES: Role[] = [...STAFF_ROLES, "consultant"];
 
 export function isRole(v: unknown): v is Role {
   return typeof v === "string" && (ROLES as string[]).includes(v);
+}
+
+export function isManagerRole(role: Role): boolean {
+  return MANAGER_ROLES.includes(role);
+}
+
+export function isLeadRole(role: Role): boolean {
+  return role === "admin" || isManagerRole(role);
 }
 
 export function isStaff(role: Role): boolean {
@@ -208,7 +231,7 @@ export async function setActive(targetUid: string, active: boolean): Promise<Use
   // for a manual sync. Consultants are not staff and are filtered directly
   // from userProfiles.
   const role = String(data.role ?? "");
-  const isStaffRole = role === "admin" || role === "manager" || role === "employee" || role === "benchsales";
+  const isStaffRole = isRole(role) && isStaff(role);
   const email = String(data.email ?? "").trim().toLowerCase();
   const displayName = String(data.displayName ?? "").trim();
   const name = displayName && !displayName.includes("@") ? displayName.slice(0, 120) : "";
@@ -256,18 +279,28 @@ export interface BenchHours {
   hours: number;
 }
 
+/** Hours booked against one Work Board ticket on a given day. */
+export interface TicketHours {
+  issueId: string;
+  key: string; // e.g. CLF-12
+  title: string;
+  hours: number;
+}
+
 export interface TimesheetEntry {
   id: string;
   uid: string;
   email: string;
   displayName: string;
   date: string; // YYYY-MM-DD
-  /** Total for the day. Derived from `jobs` when any are booked. */
+  /** Total for the day. Derived from `jobs`, `bench`, and `tickets` when any are booked. */
   hours: number;
   /** Per-requirement split. Empty on older entries and on non-requirement days. */
   jobs: JobHours[];
   /** Per-bench-submission split, for bench sales. Empty for everyone else. */
   bench: BenchHours[];
+  /** Per-Work-Board-ticket split, for BDM and regular users. Empty for everyone else. */
+  tickets: TicketHours[];
   /** Free-text note. Was the only record of what was worked on before `jobs`. */
   workedOn: string;
   /** Set when a manager/admin filled this day for the person, rather than the person themselves. */
@@ -301,6 +334,14 @@ function rowToEntry(id: string, x: Record<string, unknown>): TimesheetEntry {
           jobTitle: String(b?.jobTitle ?? ""),
           submittedOn: String(b?.submittedOn ?? ""),
           hours: Number(b?.hours) || 0,
+        }))
+      : [],
+    tickets: Array.isArray(x.tickets)
+      ? (x.tickets as Record<string, unknown>[]).map((t) => ({
+          issueId: String(t?.issueId ?? ""),
+          key: String(t?.key ?? ""),
+          title: String(t?.title ?? ""),
+          hours: Number(t?.hours) || 0,
         }))
       : [],
     workedOn: String(x.workedOn ?? ""),
@@ -371,13 +412,42 @@ export function cleanBench(raw: unknown): BenchHours[] {
   return out;
 }
 
+/** Validate and normalise the per-Work-Board-ticket split. Mirrors cleanJobs. Exported for tests. */
+export function cleanTickets(raw: unknown): TicketHours[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TicketHours[] = [];
+  for (const item of raw.slice(0, MAX_JOBS_PER_DAY)) {
+    const o = (item ?? {}) as Record<string, unknown>;
+    const key = String(o.key ?? "").trim().slice(0, 40);
+    const issueId = String(o.issueId ?? "").trim().slice(0, 120) || key;
+    if (!key) continue;
+    const h = Number(o.hours);
+    if (!(Number.isFinite(h) && h > 0 && h <= 24)) {
+      throw new Error(`Hours for ${key} must be between 0 and 24.`);
+    }
+    const existing = out.find((x) => x.key === key);
+    if (existing) {
+      existing.hours += h;
+      continue;
+    }
+    out.push({
+      issueId,
+      key,
+      title: String(o.title ?? "").trim().slice(0, 200),
+      hours: h,
+    });
+  }
+  return out;
+}
+
 export async function saveEntry(
   profile: UserProfile,
   date: string,
   hours: number,
   workedOn: string,
   jobsRaw?: unknown,
-  benchRaw?: unknown
+  benchRaw?: unknown,
+  ticketsRaw?: unknown
 ): Promise<TimesheetEntry> {
   if (!DATE_RE.test(date)) throw new Error("date must be in YYYY-MM-DD format.");
   // You may only fill TODAY. Backdating and future-dating are both refused,
@@ -395,25 +465,28 @@ export async function saveEntry(
   }
   const jobs = cleanJobs(jobsRaw);
   const bench = cleanBench(benchRaw);
+  const tickets = cleanTickets(ticketsRaw);
   // Hours must be attached to something, or the entry says nothing about where
-  // the day went. Which of the two it is depends on the job: a bench sales
-  // recruiter's day is submissions, a recruiter's is requirements, and a day
-  // that was both is both.
-  if (jobs.length === 0 && bench.length === 0) {
-    throw new Error("Select at least one requirement or bench submission worked on.");
+  // the day went. Which bucket applies depends on the person's role.
+  if (jobs.length === 0 && bench.length === 0 && tickets.length === 0) {
+    throw new Error("Select at least one requirement, bench candidate, or Work Board ticket worked on.");
   }
   // The split IS the day's total, so the two can never disagree.
-  const total = splitTotal(jobs, bench);
+  const total = splitTotal(jobs, bench, tickets);
   if (!(Number.isFinite(total) && total > 0 && total <= 24)) {
     throw new Error("Total hours for a day must be more than 0 and at most 24.");
   }
   hours = Math.round(total * 100) / 100;
-  return writeEntry(profile, date, hours, workedOn, jobs, bench, null);
+  return writeEntry(profile, date, hours, workedOn, jobs, bench, tickets, null);
 }
 
-/** The day's hours: every requirement plus every bench submission. Exported for tests. */
-export function splitTotal(jobs: JobHours[], bench: BenchHours[]): number {
-  return jobs.reduce((s, j) => s + j.hours, 0) + bench.reduce((s, b) => s + b.hours, 0);
+/** The day's hours: every requirement, bench submission, and Work Board ticket. Exported for tests. */
+export function splitTotal(jobs: JobHours[], bench: BenchHours[], tickets: TicketHours[] = []): number {
+  return (
+    jobs.reduce((s, j) => s + j.hours, 0) +
+    bench.reduce((s, b) => s + b.hours, 0) +
+    tickets.reduce((s, t) => s + t.hours, 0)
+  );
 }
 
 /**
@@ -430,9 +503,10 @@ export async function saveEntryOnBehalf(
   date: string,
   workedOn: string,
   jobsRaw?: unknown,
-  benchRaw?: unknown
+  benchRaw?: unknown,
+  ticketsRaw?: unknown
 ): Promise<TimesheetEntry> {
-  if (actor.role !== "admin" && actor.role !== "manager") {
+  if (!isLeadRole(actor.role)) {
     throw new Error("Only a manager or admin can fill someone else's timesheet.");
   }
   if (!DATE_RE.test(date)) throw new Error("date must be in YYYY-MM-DD format.");
@@ -460,14 +534,15 @@ export async function saveEntryOnBehalf(
 
   const jobs = cleanJobs(jobsRaw);
   const bench = cleanBench(benchRaw);
-  if (jobs.length === 0 && bench.length === 0) {
-    throw new Error("Select at least one requirement or bench submission worked on.");
+  const tickets = cleanTickets(ticketsRaw);
+  if (jobs.length === 0 && bench.length === 0 && tickets.length === 0) {
+    throw new Error("Select at least one requirement, bench candidate, or Work Board ticket worked on.");
   }
-  const total = splitTotal(jobs, bench);
+  const total = splitTotal(jobs, bench, tickets);
   if (!(Number.isFinite(total) && total > 0 && total <= 24)) {
     throw new Error("Total hours for a day must be more than 0 and at most 24.");
   }
-  return writeEntry(target, date, Math.round(total * 100) / 100, workedOn, jobs, bench, actor);
+  return writeEntry(target, date, Math.round(total * 100) / 100, workedOn, jobs, bench, tickets, actor);
 }
 
 /** The one place a timesheet entry is written, whoever is doing the typing. */
@@ -478,6 +553,7 @@ async function writeEntry(
   workedOn: string,
   jobs: JobHours[],
   bench: BenchHours[],
+  tickets: TicketHours[],
   filledBy: UserProfile | null
 ): Promise<TimesheetEntry> {
   const db = getFirestore();
@@ -493,6 +569,7 @@ async function writeEntry(
       hours,
       jobs,
       bench,
+      tickets,
       workedOn: workedOn.slice(0, 500),
       // Who actually typed it, when that isn't the person it belongs to.
       filledByUid: filledBy ? filledBy.uid : null,
@@ -590,12 +667,10 @@ export async function createLeaveRequest(
   return rowToLeave(ref.id, saved.data()!);
 }
 
-/** Employee leave → manager or admin decides. Manager (or admin) leave → admin only. */
+/** Non-manager staff leave → any manager or admin decides. Manager (or admin) leave → admin only. */
 function canDecide(deciderRole: Role, requesterRole: Role): boolean {
   if (deciderRole === "admin") return true;
-  // A bench sales recruiter is an employee for every purpose but their
-  // timesheet, approval chain included — a manager decides their leave.
-  if (deciderRole === "manager") return requesterRole === "employee" || requesterRole === "benchsales";
+  if (isManagerRole(deciderRole)) return NON_MANAGER_STAFF_ROLES.includes(requesterRole);
   return false;
 }
 
@@ -613,7 +688,7 @@ export async function decideLeave(
   const requesterRole = (data.role as Role) ?? "employee";
   if (!canDecide(decider.role, requesterRole)) {
     throw new Error(
-      requesterRole === "employee"
+      NON_MANAGER_STAFF_ROLES.includes(requesterRole)
         ? "Only a manager or admin can decide this request."
         : "Only an admin can decide a manager's leave request."
     );

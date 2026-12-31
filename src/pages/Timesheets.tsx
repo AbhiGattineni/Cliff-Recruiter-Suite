@@ -4,13 +4,14 @@ import MyTimesheetTab from "../components/timesheets/MyTimesheetTab";
 import MyLeavesTab from "../components/timesheets/MyLeavesTab";
 import TeamDashboardTab from "../components/timesheets/TeamDashboardTab";
 import HolidaysTab from "../components/timesheets/HolidaysTab";
+import { isLeadRole } from "../lib/timesheets";
 
 type Tab = "mine" | "leaves" | "team" | "holidays";
 
 export default function Timesheets() {
   const { profile, profileLoading } = useAuth();
   const [tab, setTab] = useState<Tab>("mine");
-  const canSeeTeam = profile?.role === "admin" || profile?.role === "manager";
+  const canSeeTeam = isLeadRole(profile?.role);
 
   return (
     <div>

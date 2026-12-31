@@ -61,10 +61,11 @@ export default function RoleManagement() {
     <div className="card">
       <h2>Team &amp; roles</h2>
       <p className="sub">
-        Assign who&#39;s an admin, manager, or employee. Employees fill timesheets and request leave;
-        managers and admins can additionally approve employee leave and track the team&#39;s timesheets on the
-        Timesheets tab. Only an admin can approve a manager&#39;s leave. A bench sales recruiter is an
-        employee whose timesheet books bench submissions as well as requirements.
+        All manager roles (BDM, recruiter manager, bench sales manager, manager) share the same
+        management privileges — only their timesheet options differ by role. Recruiters &amp; recruiter
+        managers log against positions; bench sales recruiters &amp; managers log against bench
+        candidates; BDMs &amp; regular users log against their assigned Work Board tickets. Only an
+        admin can approve a manager&#39;s leave.
       </p>
       <p className="sub" style={{ marginTop: "-0.4rem" }}>
         Deactivate someone who has left. They stop being tracked for timesheets and can no longer

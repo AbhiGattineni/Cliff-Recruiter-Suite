@@ -26,6 +26,7 @@ import { weekAmount, weekTotals } from "../lib/consultantWeek";
 import { downloadAskResultCsv, downloadAskResultXlsx } from "../lib/askExport";
 import Modal from "../components/Modal";
 import Pagination, { usePagination } from "../components/Pagination";
+import { isLeadRole } from "../lib/timesheets";
 
 type Tab = "approvals" | "assignments" | "people" | "billing";
 
@@ -34,7 +35,7 @@ const money = (n: number, ccy = "USD") =>
 
 export default function Consultants() {
   const { profile, profileLoading } = useAuth();
-  const canSee = profile?.role === "admin" || profile?.role === "manager";
+  const canSee = isLeadRole(profile?.role);
   const [tab, setTab] = useState<Tab>("approvals");
 
   const qc = useQueryClient();

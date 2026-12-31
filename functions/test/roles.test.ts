@@ -1,14 +1,39 @@
 import { describe, it, expect } from "vitest";
 import {
-  isRole, isStaff, STAFF_ROLES, ROLES, roleForNewAccount, cleanBench, splitTotal,
+  isRole,
+  isStaff,
+  isManagerRole,
+  isLeadRole,
+  STAFF_ROLES,
+  MANAGER_ROLES,
+  ROLES,
+  roleForNewAccount,
+  cleanBench,
+  cleanTickets,
+  splitTotal,
 } from "../src/timesheets.js";
 
 describe("roles", () => {
-  it("counts a bench sales recruiter as staff", () => {
-    // They work here. Only a placed consultant is an outsider.
-    expect(isStaff("benchsales")).toBe(true);
-    expect(STAFF_ROLES).toContain("benchsales");
+  it("counts all staff roles as staff and excludes consultant", () => {
+    for (const r of ["admin", "bdm", "recruiter", "recruiter_manager", "benchsales", "bench_sales_manager", "manager", "employee"] as const) {
+      expect(isStaff(r)).toBe(true);
+      expect(STAFF_ROLES).toContain(r);
+    }
     expect(isStaff("consultant")).toBe(false);
+  });
+
+  it("grants lead privileges to admin and all manager roles", () => {
+    for (const r of MANAGER_ROLES) {
+      expect(isManagerRole(r)).toBe(true);
+      expect(isLeadRole(r)).toBe(true);
+    }
+    expect(isManagerRole("bdm")).toBe(true);
+    expect(isManagerRole("recruiter_manager")).toBe(true);
+    expect(isManagerRole("bench_sales_manager")).toBe(true);
+    expect(isLeadRole("admin")).toBe(true);
+    expect(isLeadRole("recruiter")).toBe(false);
+    expect(isLeadRole("benchsales")).toBe(false);
+    expect(isLeadRole("employee")).toBe(false);
   });
 
   it("recognises every role it offers, and nothing else", () => {
@@ -62,20 +87,46 @@ describe("cleanBench", () => {
   });
 });
 
+describe("cleanTickets", () => {
+  const row = (over: Record<string, unknown> = {}) => ({
+    issueId: "abc123",
+    key: "CLF-12",
+    title: "Follow up with client",
+    hours: 3,
+    ...over,
+  });
+
+  it("keeps a well-formed ticket row and merges duplicates", () => {
+    expect(cleanTickets([row()])).toEqual([row()]);
+    const merged = cleanTickets([row({ hours: 2 }), row({ hours: 1.5 })]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].hours).toBe(3.5);
+  });
+
+  it("drops blank keys and rejects invalid hours", () => {
+    expect(cleanTickets([row({ key: "  " })])).toEqual([]);
+    expect(() => cleanTickets([row({ hours: 0 })])).toThrow(/CLF-12/);
+    expect(() => cleanTickets([row({ hours: 25 })])).toThrow(/between 0 and 24/);
+  });
+});
+
 describe("splitTotal", () => {
   const job = (hours: number) => ({ jobCode: "CS-1", jobTitle: "", client: "", hours });
   const sub = (hours: number) => ({
     subKey: `k${hours}`, consultant: "A", vendor: "", jobTitle: "", submittedOn: "", hours,
   });
-
-  it("adds requirements and bench submissions together", () => {
-    // A day that was both is one day, not two half-counted ones.
-    expect(splitTotal([job(5)], [sub(3)])).toBe(8);
+  const ticket = (hours: number) => ({
+    issueId: `i${hours}`, key: `CLF-${hours}`, title: "Task", hours,
   });
 
-  it("works when only one side is filled", () => {
+  it("adds requirements, bench submissions, and Work Board tickets together", () => {
+    expect(splitTotal([job(4)], [sub(2)], [ticket(3)])).toBe(9);
+  });
+
+  it("works when only one bucket is filled", () => {
     expect(splitTotal([job(8)], [])).toBe(8);
     expect(splitTotal([], [sub(8)])).toBe(8);
-    expect(splitTotal([], [])).toBe(0);
+    expect(splitTotal([], [], [ticket(6)])).toBe(6);
+    expect(splitTotal([], [], [])).toBe(0);
   });
 });

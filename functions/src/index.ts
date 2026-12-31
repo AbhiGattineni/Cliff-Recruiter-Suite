@@ -23,6 +23,7 @@ import { fetchLinkedinSignals, providerConfigured, EMPTY_SIGNALS } from "./linke
 import {
   Role,
   UserProfile,
+  LEAD_ROLES,
   getOrCreateProfile,
   getProfile,
   setRole,
@@ -807,7 +808,7 @@ export const ai = onCall(
         // case reaches the same transcripts by a different door, and the rest
         // of this callable deliberately runs in open mode.
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
 
         const ids = Array.isArray(request.data?.ids)
           ? (request.data.ids as unknown[]).map((x) => String(x ?? "").trim()).filter(Boolean)
@@ -960,7 +961,7 @@ export const ai = onCall(
       // it never sees a data row. See askEngine.ts and llm.ts for why.
       case "askPlan": {
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
         const question = String(request.data?.question ?? "").trim();
         if (!question) throw new HttpsError("invalid-argument", "Ask a question.");
         const priorPlan = request.data?.priorPlan ?? null;
@@ -976,7 +977,7 @@ export const ai = onCall(
       }
       case "askNarrative": {
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
         const facts = (request.data?.facts ?? {}) as Record<string, unknown>;
         const lang = String(request.data?.lang ?? "en");
         const config = pickLlm();
@@ -990,7 +991,7 @@ export const ai = onCall(
       }
       case "askSave": {
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
         const name = String(request.data?.name ?? "").trim().slice(0, 140);
         const question = String(request.data?.question ?? "").trim().slice(0, 500);
         const plan = request.data?.plan;
@@ -1012,7 +1013,7 @@ export const ai = onCall(
       }
       case "askList": {
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
         // Everything an admin shared, plus your own. Two reads merged in memory
         // rather than one `or` query: no composite index to deploy, and at a
         // couple of hundred saved questions the difference is noise.
@@ -1034,7 +1035,7 @@ export const ai = onCall(
       }
       case "askDelete": {
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
         const id = String(request.data?.id ?? "");
         if (!id) return { ok: true };
         const ref = getFirestore().collection("askQueries").doc(id);
@@ -1056,7 +1057,7 @@ export const ai = onCall(
       // without needing to reproduce it live in that person's own browser.
       case "askDebugWrite": {
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
         const question = String(request.data?.question ?? "").trim().slice(0, 500);
         if (!question) return { ok: true };
         const clamp = (v: unknown, max = 4000): unknown => {
@@ -1082,7 +1083,7 @@ export const ai = onCall(
       }
       case "askDebugList": {
         const profile = await requireProfile(request.auth);
-        requireRole(profile, ["admin", "manager"]);
+        requireRole(profile, LEAD_ROLES);
         const snap = await getFirestore().collection("askDebugLog").orderBy("createdAt", "desc").limit(100).get();
         const entries = snap.docs.map((d) => {
           const x = d.data() as Record<string, unknown>;
@@ -1404,8 +1405,8 @@ async function saveTimesheetEntryHandler(request: CallableRequest) {
     const forUid = String(request.data?.forUid ?? "").trim();
     try {
       const entry = forUid
-        ? await saveEntryOnBehalf(profile, forUid, date, workedOn, request.data?.jobs, request.data?.bench)
-        : await saveEntry(profile, date, hours, workedOn, request.data?.jobs, request.data?.bench);
+        ? await saveEntryOnBehalf(profile, forUid, date, workedOn, request.data?.jobs, request.data?.bench, request.data?.tickets)
+        : await saveEntry(profile, date, hours, workedOn, request.data?.jobs, request.data?.bench, request.data?.tickets);
       return { ok: true, entry };
     } catch (e) {
       throw new HttpsError("invalid-argument", e instanceof Error ? e.message : String(e));
@@ -1429,7 +1430,7 @@ async function requestLeaveHandler(request: CallableRequest) {
 
 async function decideLeaveRequestHandler(request: CallableRequest) {
     const profile = await requireProfile(request.auth);
-    requireRole(profile, ["admin", "manager"]);
+    requireRole(profile, LEAD_ROLES);
     const id = String(request.data?.id ?? "");
     const decision = request.data?.decision;
     const note = String(request.data?.note ?? "");
@@ -1533,7 +1534,7 @@ export const firefliesMeetings = onCall(
     // carry pay, performance and client-commercial talk. The role is read from
     // Firestore, never from anything the client sends.
     const profile = await requireProfile(request.auth);
-    requireRole(profile, ["admin", "manager"]);
+    requireRole(profile, LEAD_ROLES);
 
     const apiKey = FIREFLIES_API_KEY.value();
     const action = String(request.data?.action ?? "list");

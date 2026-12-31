@@ -34,7 +34,7 @@ export default function TeamDashboardTab({ role }: { role: Role }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // The day being filled on someone's behalf, if any. A recruiter can only fill
   // today, so a closed day is only ever recorded from here.
-  const [filling, setFilling] = useState<{ uid: string; name: string; date: string } | null>(null);
+  const [filling, setFilling] = useState<{ uid: string; name: string; email: string; role: Role; date: string } | null>(null);
   const toggle = (uid: string) =>
     setExpanded((cur) => {
       const next = new Set(cur);
@@ -60,19 +60,21 @@ export default function TeamDashboardTab({ role }: { role: Role }) {
 
   const holidayDates = useMemo(() => holidayDateSet(holidaysQ.data ?? []), [holidaysQ.data]);
 
+  const activeByUid = useMemo(() => {
+    const m = new Map<string, boolean>();
+    for (const u of tsQ.data?.users ?? []) m.set(u.uid, u.active);
+    return m;
+  }, [tsQ.data]);
+
   const rows = useMemo(() => {
     if (!tsQ.data) return [];
     const { entries, users } = tsQ.data;
     const approvedLeaves = (leavesQ.data ?? []).filter((l) => l.status === "approved");
-    // Admins aren't tracked here — they're not expected to log hours.
-    //
-    // Someone deactivated IS still shown, for the time they were here. Their
-    // September is still their September, and dropping them from this table
-    // took it off the page entirely. What stops at the day they left is the
-    // chasing: `trackedThrough` ends their missing-day count there, so a
-    // person who left in September doesn't accumulate October.
+    // Admins and consultants aren't tracked in the staff timesheet completion table.
+    // Inactive accounts are never shown as missing; they only appear if they
+    // actually filled at least one timesheet in this date range.
     return users
-      .filter((u) => u.role !== "admin")
+      .filter((u) => u.role !== "admin" && u.role !== "consultant")
       .map((u) => {
         const myEntries = entries.filter((e) => e.uid === u.uid).sort((a, b) => b.date.localeCompare(a.date));
         const myLeaves = (leavesQ.data ?? []).filter((l) => l.uid === u.uid);
@@ -81,14 +83,16 @@ export default function TeamDashboardTab({ role }: { role: Role }) {
         approvedLeaves
           .filter((l) => l.uid === u.uid)
           .forEach((l) => daysBetween(l.startDate, l.endDate).forEach((d) => myLeaveDates.add(d)));
-        const missing = missingDays(
-          from,
-          to,
-          trackedThrough(u, today),
-          filledDates,
-          myLeaveDates,
-          holidayDates
-        );
+        const missing = u.active
+          ? missingDays(
+              from,
+              to,
+              trackedThrough(u, today),
+              filledDates,
+              myLeaveDates,
+              holidayDates
+            )
+          : [];
         const totalHours = myEntries.reduce((s, e) => s + e.hours, 0);
         return {
           user: u,
@@ -100,13 +104,13 @@ export default function TeamDashboardTab({ role }: { role: Role }) {
           days: dayRows(myEntries, myLeaves).filter((d) => (!from || d.date >= from) && (!to || d.date <= to)),
         };
       })
-      // A deactivated person with nothing in this range is just noise; one who
-      // worked part of it belongs here.
-      .filter((r) => r.user.active || r.days.length > 0 || r.missing.length > 0)
+      .filter((r) => r.user.active || r.filled > 0)
       .sort((a, b) => b.missing.length - a.missing.length || a.user.email.localeCompare(b.user.email));
   }, [tsQ.data, leavesQ.data, holidayDates, from, to, today]);
 
-  const pendingLeaves = (leavesQ.data ?? []).filter((l) => l.status === "pending");
+  const pendingLeaves = (leavesQ.data ?? []).filter(
+    (l) => l.status === "pending" && activeByUid.get(l.uid) !== false
+  );
   const decidedLeaves = (leavesQ.data ?? []).filter((l) => l.status !== "pending");
 
   return (
@@ -115,6 +119,8 @@ export default function TeamDashboardTab({ role }: { role: Role }) {
         <FillOnBehalfModal
           uid={filling.uid}
           name={filling.name}
+          email={filling.email}
+          role={filling.role}
           date={filling.date}
           onClose={() => setFilling(null)}
         />
@@ -204,7 +210,13 @@ export default function TeamDashboardTab({ role }: { role: Role }) {
                           days={r.days}
                           missing={r.missing}
                           onFill={(d) =>
-                            setFilling({ uid: r.user.uid, name: r.user.displayName || r.user.email, date: d })
+                            setFilling({
+                              uid: r.user.uid,
+                              name: r.user.displayName || r.user.email,
+                              email: r.user.email,
+                              role: r.user.role,
+                              date: d,
+                            })
                           }
                         />
                           </td>
@@ -252,7 +264,7 @@ export default function TeamDashboardTab({ role }: { role: Role }) {
                 {pendingLeaves.map((l) => (
                   <tr key={l.id}>
                     <td style={{ fontWeight: 600 }}>{l.displayName || l.email}</td>
-                    <td className="muted">{l.role}</td>
+                    <td className="muted">{ROLE_LABELS[l.role] ?? l.role}</td>
                     <td>{TYPE_LABEL[l.leaveType]}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       {l.startDate === l.endDate ? l.startDate : `${l.startDate} → ${l.endDate}`}
@@ -405,7 +417,18 @@ function TeamMemberDetail({
                         {b.consultant || "bench"} ({b.hours}h)
                       </span>
                     ))}
-                    {!d.leaveType && !e?.jobs.length && !e?.bench.length && "—"}
+                    {(e?.tickets ?? []).map((t) => (
+                      <span
+                        className="pill green"
+                        key={t.key}
+                        style={{ marginRight: "0.3rem" }}
+                        title={t.title || undefined}
+                      >
+                        {t.key}
+                        {t.title ? ` · ${t.title}` : ""} ({t.hours}h)
+                      </span>
+                    ))}
+                    {!d.leaveType && !e?.jobs.length && !e?.bench.length && !(e?.tickets?.length) && "—"}
                   </td>
                   <td style={{ whiteSpace: "normal" }} className="muted">
                     {e?.workedOn || d.leaveReason || "—"}

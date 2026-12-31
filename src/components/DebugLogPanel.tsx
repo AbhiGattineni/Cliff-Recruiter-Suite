@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../context/AuthContext";
 import { DebugLogEntry, clearDebugLog, listDebugLog } from "../lib/ask";
+import { isLeadRole } from "../lib/timesheets";
 import Modal from "./Modal";
 
 function formatEntry(e: DebugLogEntry): string {
@@ -34,7 +35,7 @@ function formatEntry(e: DebugLogEntry): string {
  */
 export default function DebugLogPanel() {
   const { profile } = useAuth();
-  const canSee = profile?.role === "admin" || profile?.role === "manager";
+  const canSee = isLeadRole(profile?.role);
   const isAdmin = profile?.role === "admin";
   const [open, setOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);

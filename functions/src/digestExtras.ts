@@ -55,7 +55,15 @@ export async function readSections(): Promise<DigestSections> {
 
 // Who is expected to fill a daily timesheet. Admins and managers are left out:
 // the Team Dashboard chases recruiters, and so does this.
-const TIMESHEET_ROLES = ["employee", "benchsales"];
+const TIMESHEET_ROLES = [
+  "recruiter",
+  "benchsales",
+  "employee",
+  "bdm",
+  "recruiter_manager",
+  "bench_sales_manager",
+  "manager",
+];
 
 /** Characters of HTML these sections may add before lists are shortened. */
 const HTML_BUDGET = 30_000;

@@ -16,12 +16,14 @@ export default function BenchHoursPicker({
   loading,
   error,
   onChange,
+  required,
 }: {
   bench: BenchHours[];
   options: BenchOption[];
   loading?: boolean;
   error?: string | null;
   onChange: (next: BenchHours[]) => void;
+  required?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -60,7 +62,9 @@ export default function BenchHoursPicker({
 
   return (
     <div className="field" style={{ marginBottom: "1rem" }}>
-      <label>Bench submissions worked on</label>
+      <label>
+        Bench candidates worked on {required && <span style={{ color: "var(--danger)" }}>*</span>}
+      </label>
 
       {bench.length > 0 && (
         <div className="table-wrap" style={{ marginBottom: "0.6rem" }}>
